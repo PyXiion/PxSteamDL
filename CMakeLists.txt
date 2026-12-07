@@ -188,12 +188,12 @@ CPMAddPackage(
 )
 
 # Mozilla CA bundle (as extracted by curl), compiled in: mbedTLS cannot use the OS trust store.
-set(PXSTEAMDL_CA_BUNDLE_DATE 2026-09-25)
+set(PXSTEAMDL_CA_BUNDLE_DATE 2026-12-03)
 CPMAddPackage(
     NAME cacert
     VERSION ${PXSTEAMDL_CA_BUNDLE_DATE}
     URL https://curl.se/ca/cacert-${PXSTEAMDL_CA_BUNDLE_DATE}.pem
-    URL_HASH SHA256=a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
+    URL_HASH SHA256=e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
     DOWNLOAD_ONLY YES
     DOWNLOAD_NO_EXTRACT YES
 )
