@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "app_info.hpp"
 #include "cdn.hpp"
 #include "chunk.hpp"
 #include "cm_packet.hpp"
@@ -98,7 +99,8 @@ void DownloadLegacy(ItemJob& job, const HttpConfig& config, const std::stop_toke
   std::string filename = item.filename;
   std::replace(filename.begin(), filename.end(), '\\', '/');
   fs::path name = Utf8Path(filename).filename();
-  if (name.empty() || name == "." || name == ".." || IsWindowsUnsafeName(ToUtf8(name))) {
+  if (filename.find('\0') != std::string::npos || name.empty() || name == "." || name == ".." ||
+      IsWindowsUnsafeName(ToUtf8(name))) {
     Fail("legacy item has no safe filename");
   }
   DirectoryUpdate directory(job.destination, stop);
@@ -191,14 +193,31 @@ class Downloader::Impl {
   }
 
  private:
-  AesKey depotKey(std::uint32_t depot, std::uint32_t app_id) {
-    {
-      std::lock_guard lock(m_cacheMutex);
-      if (auto it = m_keys.find(depot); it != m_keys.end()) return it->second;
-    }
-    AesKey key = Retry(m_stop, [&] { return requestDepotKey(depot, app_id); });
-    std::lock_guard lock(m_cacheMutex);
-    return m_keys.emplace(depot, key).first->second;
+  struct AppContent {
+    std::once_flag ready;
+    std::exception_ptr failure;
+    std::uint32_t depot = 0;
+    AesKey key{};
+    std::vector<std::string> hosts;
+  };
+
+  const AppContent& appContent(std::uint32_t app_id) {
+    std::unique_lock lock(m_cacheMutex);
+    AppContent& app = m_apps[app_id];
+    lock.unlock();  // std::map keeps references stable. Other games can resolve in parallel.
+    std::call_once(app.ready, [&] {
+      try {
+        app.depot = WorkshopDepot(m_session, app_id, m_stop);
+        app.key = Retry(m_stop, [&] { return requestDepotKey(app.depot, app_id); });
+        app.hosts = FetchCdnHosts(app_id, m_session.httpConfig(), m_stop);
+      } catch (const Error& error) {
+        // An anonymous account denied access to a depot need not ask again for every item in it.
+        if (error.kind() != ErrorKind::kRejected) throw;
+        app.failure = std::current_exception();
+      }
+    });
+    if (app.failure) std::rethrow_exception(app.failure);
+    return app;
   }
 
   AesKey requestDepotKey(std::uint32_t depot, std::uint32_t app_id) {
@@ -221,16 +240,6 @@ class Downloader::Impl {
     if (eresult != kEResultOk) FailEResult("depot key request failed", eresult);
     if (!has_key) Fail("depot key response lacks the key");
     return key;
-  }
-
-  const std::vector<std::string>& cdnHosts(std::uint32_t app_id) {
-    {
-      std::lock_guard lock(m_cacheMutex);
-      if (auto it = m_hosts.find(app_id); it != m_hosts.end()) return it->second;
-    }
-    std::vector<std::string> hosts = FetchCdnHosts(app_id, m_session.httpConfig(), m_stop);
-    std::lock_guard lock(m_cacheMutex);
-    return m_hosts.emplace(app_id, std::move(hosts)).first->second;
   }
 
   std::uint64_t manifestRequestCode(const Item& item, std::uint32_t depot) {
@@ -289,7 +298,10 @@ class Downloader::Impl {
     if (m_stop.stop_requested()) FailCancelled();
     const Item& item = job.item;
     if (job.destination.empty()) Fail(ErrorKind::kOther, "download destination is empty");
-    if (!item.file_url.empty() && item.manifest_id == 0) {
+    if (job.by_app && fs::is_symlink(fs::symlink_status(job.destination.parent_path()))) {
+      Fail(ErrorKind::kFilesystem, "app directory must not be a symlink");
+    }
+    if (!item.file_url.empty()) {
       DownloadLegacy(job, m_session.httpConfig(), m_stop);
       return false;
     }
@@ -318,11 +330,11 @@ class Downloader::Impl {
   }
 
   void fetchManifest(ItemState& state, const Item& item, std::size_t planner) {
-    // Workshop content lives in the depot with the app's ID.
-    std::uint32_t depot = item.app_id;
-    state.key = depotKey(depot, item.app_id);
+    const auto& app = appContent(item.app_id);
+    const auto depot = app.depot;
+    state.key = app.key;
+    state.hosts = &app.hosts;
     std::uint64_t code = manifestRequestCode(item, depot);
-    state.hosts = &cdnHosts(item.app_id);
     std::string path = "/depot/" + std::to_string(depot) + "/manifest/" + std::to_string(item.manifest_id) + "/" +
                        std::to_string(kManifestVersion) + "/" + std::to_string(code);
     std::size_t host = planner;
@@ -476,9 +488,8 @@ class Downloader::Impl {
   std::stop_callback<std::function<void()>> m_stopForward;
   std::stop_token m_stop;
 
-  std::mutex m_cacheMutex;  // guards m_keys and m_hosts
-  std::map<std::uint32_t, AesKey> m_keys;
-  std::map<std::uint32_t, std::vector<std::string>> m_hosts;
+  std::mutex m_cacheMutex;  // guards map access, never held during requests
+  std::map<std::uint32_t, AppContent> m_apps;
 
   std::mutex m_queueMutex;  // guards everything below but the threads
   std::condition_variable m_planWake;

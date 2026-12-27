@@ -20,9 +20,10 @@ constexpr int kExitInterrupted = 130;
 
 void Usage(std::FILE* out) {
   std::fputs(
-      "usage: pxsteamdl [-o DIR] [-j PARALLEL_ITEMS] [-t THREADS_PER_ITEM] [--] ITEM_ID...\n"
+      "usage: pxsteamdl [-o DIR] [--by-app] [-j PARALLEL_ITEMS] [-t THREADS_PER_ITEM] [--] ITEM_ID...\n"
       "       pxsteamdl --version | -h | --help\n"
-      "Downloads Steam Workshop items anonymously into DIR/<ITEM_ID>/ (default DIR: .)\n",
+      "Downloads Steam Workshop items anonymously into DIR/<ITEM_ID>/ (default DIR: .)\n"
+      "Use --by-app for DIR/<APP_ID>/<ITEM_ID>/. Items may come from different games.\n",
       out);
 }
 
@@ -68,6 +69,8 @@ int main(int argc, char** argv) {
     }
     if (!only_ids && arg == "--") {
       only_ids = true;
+    } else if (!only_ids && arg == "--by-app") {
+      options.by_app = true;
     } else if (!only_ids && arg == "-o" && has_value) {
       root = argv[++i];
     } else if (!only_ids && arg == "-j" && has_value && Parse(argv[i + 1], options.parallel_items) &&
@@ -100,7 +103,8 @@ int main(int argc, char** argv) {
     int failed = 0;
     for (const auto& result : results) {
       if (result.error.empty()) {
-        std::printf("ok     %llu  %s\n", static_cast<unsigned long long>(result.item_id), result.title.c_str());
+        std::printf("ok     %llu  [app %u] %s\n", static_cast<unsigned long long>(result.item_id),
+                    static_cast<unsigned>(result.app_id), result.title.c_str());
       } else {
         ++failed;
         std::printf("failed %llu  %s\n", static_cast<unsigned long long>(result.item_id), result.error.c_str());

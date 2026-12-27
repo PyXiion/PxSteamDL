@@ -75,11 +75,14 @@ Item ParseItem(std::uint64_t id, const nlohmann::json& entry) {
           result == static_cast<std::int64_t>(EResult::kFileNotFound) ? ErrorKind::kNotFound : ErrorKind::kRejected;
       return item;
     }
-    item.manifest_id = U64Field(entry, "hcontent_file");
-    item.app_id = static_cast<std::uint32_t>(U64Field(entry, "consumer_app_id"));
+    const auto app_id = U64Field(entry, "consumer_app_id");
+    if (app_id > UINT32_MAX) Fail("consumer_app_id out of range");
+    item.app_id = static_cast<std::uint32_t>(app_id);
     item.title = StringField(entry, "title");
     item.file_url = StringField(entry, "file_url");
     item.filename = StringField(entry, "filename");
+    // Direct downloads can also carry a nonzero UGC handle. Only SteamPipe needs a manifest.
+    if (item.file_url.empty()) item.manifest_id = U64Field(entry, "hcontent_file");
   } catch (const std::exception& e) {
     item.error = std::string("invalid item details: ") + e.what();
     item.error_kind = ErrorKind::kData;

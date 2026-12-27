@@ -63,14 +63,15 @@ class Client {
   }
 
   /**
-   * Downloads each item into root/<item id>/, updating existing copies incrementally.
+   * Downloads into root/<item id>/ or root/<app id>/<item id>/ with byApp enabled.
    * Resolves with one result per entry of ids, in order; per-item failures are in result.error and
    * result.errorKind, not exceptions; a failure of the whole operation rejects with PxSteamDLError. If `signal` aborts, the download is stopped and awaited (temporary
    * files removed, finished items kept) and the promise rejects with signal.reason.
    */
-  async download(ids, root, { parallelItems = 2, threadsPerItem = 4, onProgress, onResolved, signal } = {}) {
+  async download(ids, root, { parallelItems = 2, threadsPerItem = 4, byApp = false, onProgress, onResolved, signal } = {}) {
     if (!Array.isArray(ids)) throw new TypeError('ids must be an array');
     if (typeof root !== 'string') throw new TypeError('root must be a string');
+    if (typeof byApp !== 'boolean') throw new TypeError('byApp must be a boolean');
     const bigIds = ids.map(toId);
     boundedInt('parallelItems', parallelItems, MAX_WORKERS);
     boundedInt('threadsPerItem', threadsPerItem, MAX_WORKERS);
@@ -88,7 +89,7 @@ class Client {
       let results;
       try {
         results = await this.#native.download(
-          bigIds, root, parallelItems, threadsPerItem, guard(onProgress), guard(onResolved), token
+          bigIds, root, parallelItems, threadsPerItem, guard(onProgress), guard(onResolved), token, byApp
         );
       } catch (error) {
         throw new PxSteamDLError(error.message, error.kind ?? 'other');

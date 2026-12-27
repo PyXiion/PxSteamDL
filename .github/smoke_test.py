@@ -23,9 +23,11 @@ with tempfile.TemporaryDirectory() as tmp:
     def on_resolved(info):
         assert threading.get_ident() == caller
         assert info.item_id not in first_progress, "progress before on_resolved"
+        assert info.app_id == 294100
         resolved.append(info.item_id)
 
     def on_progress(p):
+        assert p.app_id == 294100
         first_progress.setdefault(p.item_id, len(resolved))
 
     results = pxsteamdl.Client().download(ITEMS, root / "sync", on_progress=on_progress, on_resolved=on_resolved)
@@ -33,6 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert resolved == ITEMS, resolved
     for result in results:
         assert result.ok, result.error
+        assert result.app_id == 294100
         assert result.error_kind == pxsteamdl.ErrorKind.NONE
         assert (result.path / "About" / "About.xml").is_file()
         assert result.downloaded_bytes > 0 and result.unpacked_bytes > 0
@@ -56,9 +59,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert threading.get_ident() == loop_thread
             calls.append(p)
 
-        results = await client.download(ITEMS[:1], root / "async", on_progress=on_progress)
+        results = await client.download(ITEMS[:1], root / "async", by_app=True, on_progress=on_progress)
         print(results)
         assert results[0].ok, results[0].error
+        assert results[0].path == root / "async" / "294100" / str(ITEMS[0])
         assert (results[0].path / "About" / "About.xml").is_file()
         assert calls
 

@@ -20,6 +20,7 @@ inline constexpr std::uint32_t kClientLogonResponse = 751;
 inline constexpr std::uint32_t kClientLoggedOff = 757;
 inline constexpr std::uint32_t kClientGetDepotDecryptionKey = 5438;
 inline constexpr std::uint32_t kClientLogon = 5514;
+inline constexpr std::uint32_t kClientPicsProductInfoRequest = 8903;
 }  // namespace emsg
 
 // Job ID meaning "none": the packet neither starts nor answers a job.

@@ -40,6 +40,8 @@ struct Progress {
   std::uint64_t unpacked_total = 0;
   // Workshop title of the item; empty if unknown.
   std::string title;
+  // Steam consumer app ID, or 0 if unknown.
+  std::uint32_t app_id = 0;
 };
 
 // What Steam says about an item, known before the item's bytes are downloaded. Not an outcome: see Result.
@@ -52,6 +54,8 @@ struct ItemInfo {
   std::string error;
   // kNone if error is empty.
   ErrorKind error_kind = ErrorKind::kNone;
+  // Steam consumer app ID, or 0 if unknown.
+  std::uint32_t app_id = 0;
 
   bool ok() const { return error.empty(); }
   bool cancelled() const { return error_kind == ErrorKind::kCancelled; }
@@ -61,8 +65,7 @@ struct ItemInfo {
 struct Result {
   std::uint64_t item_id = 0;
   std::string title;
-  // The item's directory, root/<item id>. Set for every item, failed ones included: after a failure it holds the
-  // previous copy, if there was one, since files are replaced only when an item completes.
+  // The item's directory, including the previous copy on failure. Empty if by_app is set and the app is unknown.
   std::filesystem::path path;
   // Empty on success. The wording is for people and may change; match on error_kind instead. Cancelled items have
   // exactly "cancelled".
@@ -74,6 +77,8 @@ struct Result {
   // whatever was done before the failure for one that failed.
   std::uint64_t downloaded_bytes = 0;
   std::uint64_t unpacked_bytes = 0;
+  // Steam consumer app ID, or 0 if unknown.
+  std::uint32_t app_id = 0;
 
   bool ok() const { return error.empty(); }
   bool cancelled() const { return error_kind == ErrorKind::kCancelled; }
@@ -114,6 +119,8 @@ struct Options {
   // As with failures, temporary files are removed and existing files of unfinished items are not replaced.
   // Cancellation is checked before installation; directory replacement already under way finishes or rolls back.
   std::stop_token stop;
+  // Group items as root/<app id>/<item id>/ instead of root/<item id>/. Requires a known consumer app ID.
+  bool by_app = false;
 };
 
 class Client {
@@ -127,13 +134,14 @@ class Client {
   Client(Client&&) noexcept;
   Client& operator=(Client&&) noexcept;
 
-  // Downloads each item into root/<item id>/, updating existing copies incrementally.
+  // Downloads items from any mix of apps, updating existing copies incrementally. See Options::by_app.
   // Returns one Result per entry of item_ids, in order. Per-item failures are reported in Result::error (and its
   // kind); thread-safe. A repeated ID is downloaded once: on_resolved is called once for it and every occurrence gets
   // the same Result. Throws std::invalid_argument if parallel_items or threads_per_item is 0 or their product exceeds
-  // kMaxWorkers. Downloads to the same directory wait for its kernel lock (root/.<id>.lock), with cancellation support,
-  // even across clients and processes. The file records the owner's PID; normal release removes it on Linux/macOS,
-  // while Windows keeps it. Do not delete active lock files or share destinations with older lock implementations.
+  // kMaxWorkers. Downloads to the same directory wait for its kernel lock (.<id>.lock beside the item), with
+  // cancellation support, even across clients and processes. The file records the owner's PID; normal release removes
+  // it on Linux/macOS, while Windows keeps it. Do not delete active lock files or share destinations with older lock
+  // implementations.
   std::vector<Result> download(std::span<const std::uint64_t> item_ids, const std::filesystem::path& root,
                                const Options& options = {});
 

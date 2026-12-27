@@ -314,6 +314,114 @@ TEST_F(ClientTest, DownloadsLegacyItems) {
   EXPECT_EQ(m_steam.callCount(RequestKind::kManifest), 0);
 }
 
+TEST_F(ClientTest, MixedAppsUseTheirOwnDepotsAndCdnHosts) {
+  FakeItem first = MakeTinyItem(1);
+  FakeItem second = MakeTinyItem(2);
+  second.app_id = 108600;
+  second.workshop_depot = 123456;
+  m_steam.addItem(first);
+  m_steam.addItem(second);
+  m_steam.addItem(MakeTinyItem(3));
+  m_steam.setHttpHook([](const HttpCall& call) -> std::optional<detail::HttpResponse> {
+    if (call.kind != RequestKind::kServers) return std::nullopt;
+    return detail::HttpResponse{200, detail::testing::ToBytes(R"({"response":{"servers":[
+      {"type":"CDN","https_support":"mandatory","host":"cdn1.test","allowed_app_ids":[294100]},
+      {"type":"CDN","https_support":"mandatory","host":"cdn2.test","allowed_app_ids":[108600]}
+    ]}})")};
+  });
+
+  Options options;
+  options.parallel_items = 3;
+  options.by_app = true;
+  std::vector<std::uint32_t> resolved;
+  std::mutex mutex;
+  std::map<std::uint64_t, std::uint32_t> progress;
+  options.on_resolved = [&](const ItemInfo& info) { resolved.push_back(info.app_id); };
+  options.on_progress = [&](const Progress& p) {
+    std::lock_guard lock(mutex);
+    progress[p.item_id] = p.app_id;
+  };
+  auto results = download({1, 2, 3, 2}, options);
+  ASSERT_EQ(results.size(), 4u);
+  EXPECT_EQ(resolved, (std::vector<std::uint32_t>{first.app_id, second.app_id, first.app_id}));
+  for (const auto& result : results) {
+    ASSERT_TRUE(result.ok()) << result.error;
+    const auto expected = result.item_id == 2 ? second.app_id : first.app_id;
+    EXPECT_EQ(result.app_id, expected);
+    EXPECT_EQ(progress.at(result.item_id), expected);
+    EXPECT_EQ(result.path, m_root / std::to_string(expected) / std::to_string(result.item_id));
+    EXPECT_EQ(ReadFile(result.path / "a.txt"), MakeTinyItem(result.item_id).files[0].content);
+  }
+  EXPECT_EQ(m_steam.sessionCallCount(SessionCall::kProductInfo), 2);
+  EXPECT_EQ(m_steam.sessionCallCount(SessionCall::kDepotKey), 2);
+  EXPECT_EQ(m_steam.callCount(RequestKind::kServers), 2);
+  EXPECT_EQ(m_steam.callsToHost(detail::testing::kFakeHostA, RequestKind::kChunk), 2);
+  EXPECT_EQ(m_steam.callsToHost(detail::testing::kFakeHostB, RequestKind::kChunk), 1);
+  EXPECT_FALSE(fs::exists(itemDir(2)));
+}
+
+TEST_F(ClientTest, AppLookupRetriesAndKeepsTheDefaultFlatLayout) {
+  FakeItem item = MakeTinyItem(7);
+  item.app_id = 108600;
+  m_steam.addItem(item);
+  m_steam.setSessionHook([&](SessionCall call) {
+    if (call == SessionCall::kProductInfo && m_steam.sessionCallCount(call) == 1) detail::FailTransient("timeout");
+  });
+  auto results = download({7});
+  ASSERT_TRUE(results[0].ok()) << results[0].error;
+  EXPECT_EQ(results[0].app_id, item.app_id);
+  EXPECT_EQ(m_steam.sessionCallCount(SessionCall::kProductInfo), 2);
+  expectOnDisk(item);
+}
+
+TEST_F(ClientTest, DirectUrlTakesPrecedenceOverContentHandle) {
+  m_steam.addLegacyItem({7, "Old mod", "mods/Old.zip", "legacy bytes", 4000, 12345});
+  Options options;
+  options.by_app = true;
+  auto results = download({7, 99}, options);
+  ASSERT_TRUE(results[0].ok()) << results[0].error;
+  EXPECT_EQ(results[0].app_id, 4000u);
+  EXPECT_EQ(ReadFile(m_root / "4000/7/Old.zip"), "legacy bytes");
+  EXPECT_EQ(m_steam.sessionCallCount(SessionCall::kProductInfo), 0);
+  EXPECT_EQ(m_steam.sessionCallCount(SessionCall::kDepotKey), 0);
+  EXPECT_EQ(results[1].error_kind, ErrorKind::kNotFound);
+  EXPECT_EQ(results[1].app_id, 0u);
+  EXPECT_TRUE(results[1].path.empty());
+}
+
+TEST_F(ClientTest, MissingOrOverflowingAppIdsCannotSelectAnAppDirectory) {
+  m_steam.setHttpHook([](const HttpCall& call) -> std::optional<detail::HttpResponse> {
+    if (call.kind != RequestKind::kDetails) return std::nullopt;
+    return detail::HttpResponse{200, detail::testing::ToBytes(R"({"response":{"publishedfiledetails":[
+      {"publishedfileid":"1","result":1,"consumer_app_id":"4294967297","hcontent_file":"123"},
+      {"publishedfileid":"2","result":1,"file_url":"https://legacy.test/2/file","filename":"file"}
+    ]}})")};
+  });
+  Options options;
+  options.by_app = true;
+  for (const auto& result : download({1, 2}, options)) {
+    EXPECT_EQ(result.error_kind, ErrorKind::kData);
+    EXPECT_EQ(result.app_id, 0u);
+    EXPECT_TRUE(result.path.empty());
+  }
+  EXPECT_EQ(m_steam.calls().size(), 1u);
+  EXPECT_TRUE(fs::is_empty(m_root));
+}
+
+TEST_F(ClientTest, GroupingRefusesASymlinkInPlaceOfTheAppDirectory) {
+  FakeItem item = MakeTinyItem(1);
+  m_steam.addItem(item);
+  fs::create_directory(m_root / "other");
+  std::error_code error;
+  fs::create_directory_symlink(m_root / "other", m_root / std::to_string(item.app_id), error);
+  if (error) GTEST_SKIP() << error.message();
+  Options options;
+  options.by_app = true;
+  auto results = download({1}, options);
+  EXPECT_EQ(results[0].error_kind, ErrorKind::kFilesystem);
+  EXPECT_TRUE(fs::is_empty(m_root / "other"));
+}
+
 // ---- failures ----
 
 TEST_F(ClientTest, ChunkMissingOnEveryHostFailsOnlyItsItem) {
@@ -838,10 +946,13 @@ TEST_F(ClientTest, RateLimitedManifestRequestCodeIsRetried) {
 
 TEST_F(ClientTest, RejectedDepotKeyIsNotRetried) {
   m_steam.addItem(MakeItem(111, "Alpha"));
+  m_steam.addItem(MakeTinyItem(222));
   m_steam.setDepotKeyEResult(15);
-  std::vector<Result> results = download({111});
-  EXPECT_EQ(results[0].error, "depot key request failed: access denied (EResult 15)");
-  EXPECT_EQ(results[0].error_kind, ErrorKind::kRejected);
+  std::vector<Result> results = download({111, 222});
+  for (const auto& result : results) {
+    EXPECT_EQ(result.error, "depot key request failed: access denied (EResult 15)");
+    EXPECT_EQ(result.error_kind, ErrorKind::kRejected);
+  }
   EXPECT_EQ(m_steam.sessionCallCount(SessionCall::kDepotKey), 1);
   EXPECT_TRUE(detail::testing::RecordedSleeps().empty());
 }

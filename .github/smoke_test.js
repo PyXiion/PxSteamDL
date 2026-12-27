@@ -24,8 +24,12 @@ async function main() {
     const resolved = [];
     const firstProgress = new Map();
     const results = await client.download(ITEMS, path.join(tmp, 'a'), {
-      onResolved: (info) => resolved.push(info.itemId),
+      onResolved: (info) => {
+        assert.equal(info.appId, 294100);
+        resolved.push(info.itemId);
+      },
       onProgress: (p) => {
+        assert.equal(p.appId, 294100);
         if (!firstProgress.has(p.itemId)) firstProgress.set(p.itemId, resolved.length);
         assert.ok(resolved.includes(p.itemId), 'progress before onResolved');
       },
@@ -36,6 +40,7 @@ async function main() {
     for (const r of results) {
       assert.ok(r.ok, r.error);
       assert.equal(r.errorKind, 'none');
+      assert.equal(r.appId, 294100);
       assert.ok(fs.statSync(path.join(r.path, 'About', 'About.xml')).isFile());
       assert.ok(r.downloadedBytes > 0 && r.unpackedBytes > 0);
     }
@@ -57,10 +62,11 @@ async function main() {
 
     // Concurrent downloads on one client.
     const [one, two] = await Promise.all([
-      client.download([ITEMS[0]], path.join(tmp, 'b')),
-      client.download([ITEMS[1]], path.join(tmp, 'b')),
+      client.download([ITEMS[0]], path.join(tmp, 'b'), { byApp: true }),
+      client.download([ITEMS[1]], path.join(tmp, 'b'), { byApp: true }),
     ]);
     assert.ok(one[0].ok && two[0].ok);
+    assert.equal(one[0].path, path.join(tmp, 'b', '294100', String(ITEMS[0])));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

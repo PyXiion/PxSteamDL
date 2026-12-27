@@ -28,6 +28,7 @@ struct JobProgress {
 struct ItemJob {
   Item item;
   std::filesystem::path destination;
+  bool by_app = false;
   // Called from worker threads.
   std::function<void(const JobProgress&)> progress;
   // Set when the item fails.

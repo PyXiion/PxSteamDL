@@ -76,7 +76,7 @@ Covered by the version number:
 - the Python package `pxsteamdl`: the names in `__all__` (`ErrorKind` members included);
 - the CLI's options and exit codes (0 success, 1 failure, 2 usage error, 130 interrupted);
 - the CMake package: `find_package(PxSteamDL)` and the target `PxSteamDL::pxsteamdl`;
-- the layout on disk: an item goes into `DIR/<ITEM_ID>/`, as with steamcmd;
+- the default layout `DIR/<ITEM_ID>/` and the optional grouped layout `DIR/<APP_ID>/<ITEM_ID>/`;
 - the exact string `cancelled` as `Result::error` and `ItemInfo::error` of a stopped item, which also has
   `error_kind == kCancelled`.
 

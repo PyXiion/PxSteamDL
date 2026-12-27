@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Ubuntu 24.04 packages the LLVM 18 tools used by the style checks.
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
@@ -42,6 +43,16 @@ jobs:
       - name: Install Ninja
         if: runner.os == 'macOS'
         run: brew install ninja
+
+      - name: Ensure LLVM 18 tools are available
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v clang-format-18 || ! command -v clang-tidy-18; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang-format-18 clang-tidy-18
+          fi
+          clang-format-18 --version
+          clang-tidy-18 --version
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPXSTEAMDL_BUILD_TESTS=ON -DPXSTEAMDL_BUILD_EXAMPLES=ON

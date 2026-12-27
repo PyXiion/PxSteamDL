@@ -26,7 +26,7 @@ bool ServesApp(const nlohmann::json& server, std::uint32_t app_id) {
   const auto& allowed = server.at("allowed_app_ids");
   if (!allowed.is_array() || allowed.empty()) return true;
   return std::any_of(allowed.begin(), allowed.end(), [app_id](const nlohmann::json& id) {
-    return id.is_number_unsigned() && id.get<std::uint32_t>() == app_id;
+    return id.is_number_unsigned() && id.get<std::uint64_t>() == app_id;
   });
 }
 

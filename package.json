@@ -1,7 +1,7 @@
 {
   "name": "pxsteamdl",
   "version": "0.5.1",
-  "description": "Anonymous Steam Workshop (RimWorld) downloader",
+  "description": "Anonymous Steam Workshop downloader",
   "license": "LGPL-3.0-or-later",
   "homepage": "https://github.com/PyXiion/PxSteamDL",
   "repository": {

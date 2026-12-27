@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Anonymous Steam Workshop downloader (RimWorld)."""
+"""Anonymous Steam Workshop downloader."""
 
 from . import _pxsteamdl
 from ._async import AsyncClient

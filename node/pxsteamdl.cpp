@@ -51,6 +51,7 @@ Napi::Number Num(Napi::Env env, std::uint64_t value) { return Napi::Number::New(
 Napi::Object ToJs(Napi::Env env, const pxsteamdl::Progress& p) {
   Napi::Object o = Napi::Object::New(env);
   o.Set("itemId", Num(env, p.item_id));
+  o.Set("appId", Num(env, p.app_id));
   o.Set("title", p.title);
   o.Set("downloadedBytes", Num(env, p.downloaded_bytes));
   o.Set("downloadedTotal", Num(env, p.downloaded_total));
@@ -62,6 +63,7 @@ Napi::Object ToJs(Napi::Env env, const pxsteamdl::Progress& p) {
 Napi::Object ToJs(Napi::Env env, const pxsteamdl::ItemInfo& i) {
   Napi::Object o = Napi::Object::New(env);
   o.Set("itemId", Num(env, i.item_id));
+  o.Set("appId", Num(env, i.app_id));
   o.Set("title", i.title);
   o.Set("error", i.error);
   o.Set("errorKind", KindName(i.error_kind));
@@ -74,6 +76,7 @@ Napi::Object ToJs(Napi::Env env, const pxsteamdl::Result& r) {
   const std::u8string path = r.path.u8string();
   Napi::Object o = Napi::Object::New(env);
   o.Set("itemId", Num(env, r.item_id));
+  o.Set("appId", Num(env, r.app_id));
   o.Set("title", r.title);
   o.Set("path", std::string(path.begin(), path.end()));
   o.Set("error", r.error);
@@ -272,7 +275,7 @@ class Client : public Napi::ObjectWrap<Client> {
   }
 
  private:
-  // download(ids: bigint[], root, parallelItems, threadsPerItem, onProgress, onResolved, cancelToken):
+  // download(ids: bigint[], root, parallelItems, threadsPerItem, onProgress, onResolved, cancelToken, byApp):
   // Promise<Result[]>
   Napi::Value Download(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
@@ -286,6 +289,7 @@ class Client : public Napi::ObjectWrap<Client> {
     const std::filesystem::path root(std::u8string(root_utf8.begin(), root_utf8.end()));
 
     pxsteamdl::Options options;
+    options.by_app = info[7].As<Napi::Boolean>().Value();
     options.parallel_items = info[2].As<Napi::Number>().Uint32Value();
     options.threads_per_item = info[3].As<Napi::Number>().Uint32Value();
     // Stopped by the caller's token or by the shutdown of the environment, whichever comes first.

@@ -48,7 +48,7 @@ std::vector<std::uint64_t> Unique(std::span<const std::uint64_t> item_ids, std::
 // Downloads item_ids, which have no repeats.
 std::vector<Result> DownloadUnique(detail::Session& session, std::span<const std::uint64_t> item_ids,
                                    const std::filesystem::path& root, const Options& options) {
-  // Reserved up front: the downloader keeps pointers to the jobs, and progress callbacks to the titles.
+  // Reserve up front so that references to jobs stay valid while items are queued.
   std::vector<Result> results;
   results.reserve(item_ids.size());
   std::vector<detail::ItemJob> jobs;
@@ -59,11 +59,19 @@ std::vector<Result> DownloadUnique(detail::Session& session, std::span<const std
                                 options.stop);
   // Each batch of details is queued as soon as Steam answers it, while earlier items download.
   detail::FetchItems(item_ids, session.httpConfig(), options.stop, [&](detail::Item item) {
-    if (options.on_resolved) options.on_resolved({item.id, item.title, item.error, item.error_kind});
+    if (options.by_app && !item.app_id && item.error.empty()) {
+      item.error = "cannot group item without a consumer app ID";
+      item.error_kind = ErrorKind::kData;
+    }
+    if (options.on_resolved) options.on_resolved({item.id, item.title, item.error, item.error_kind, item.app_id});
     Result& result = results.emplace_back();
     result.item_id = item.id;
     result.title = item.title;
-    result.path = root / std::to_string(item.id);
+    result.app_id = item.app_id;
+    if (!options.by_app || item.app_id) {
+      auto parent = options.by_app ? root / std::to_string(item.app_id) : root;
+      result.path = parent / std::to_string(item.id);
+    }
     result.error = item.error;
     result.error_kind = item.error_kind;
     if (!item.error.empty()) return;
@@ -71,10 +79,11 @@ std::vector<Result> DownloadUnique(detail::Session& session, std::span<const std
     detail::ItemJob& job = jobs.emplace_back();
     job.item = std::move(item);
     job.destination = result.path;
+    job.by_app = options.by_app;
     if (options.on_progress) {
       job.progress = [&options, &job](const detail::JobProgress& progress) {
         options.on_progress({job.item.id, progress.downloaded, progress.downloaded_total, progress.unpacked,
-                             progress.unpacked_total, job.item.title});
+                             progress.unpacked_total, job.item.title, job.item.app_id});
       };
     }
     job_results.push_back(results.size() - 1);

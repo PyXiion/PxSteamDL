@@ -47,6 +47,8 @@ struct FakeItem {
   std::vector<std::string> directories;
   // Files are cut into chunks of this size, so a small file can still have several.
   std::size_t chunk_size = 64;
+  std::uint32_t app_id = kFakeAppId;
+  std::uint32_t workshop_depot = 0;
 };
 
 // An item from before SteamPipe: a single file at a direct URL.
@@ -55,6 +57,8 @@ struct FakeLegacyItem {
   std::string title;
   std::string filename;
   std::string content;
+  std::uint32_t app_id = kFakeAppId;
+  std::uint64_t handle = 0;
 };
 
 enum class RequestKind { kDetails, kServers, kManifest, kChunk, kLegacyFile };
@@ -67,7 +71,7 @@ struct HttpCall {
   std::string subject;
 };
 
-enum class SessionCall { kDepotKey, kManifestRequestCode };
+enum class SessionCall { kDepotKey, kManifestRequestCode, kProductInfo };
 
 // Installs itself as the HTTP and session handlers on construction and removes itself on destruction.
 class FakeSteam {
@@ -100,6 +104,8 @@ class FakeSteam {
 
  private:
   struct Depot {
+    std::uint32_t app_id = 0;
+    std::uint32_t depot_id = 0;
     std::uint64_t manifest_id = 0;
     Bytes manifest;
     // Encrypted chunks by SHA-1 in hex.
@@ -110,8 +116,8 @@ class FakeSteam {
   HttpResponse answer(std::string_view url, std::string_view body);
   // The normal answer to a call, which the hook did not replace.
   HttpResponse respond(const HttpCall& call, std::string_view body) const;
-  Bytes answerRequest(std::uint32_t emsg);
-  Bytes answerRpc(std::string_view method);
+  Bytes answerRequest(std::uint32_t emsg, ByteSpan body);
+  Bytes answerRpc(std::string_view method, ByteSpan body);
 
   mutable std::mutex m_mutex;  // guards everything below but the atomics
   std::map<std::uint64_t, Depot> m_depots;
@@ -121,7 +127,7 @@ class FakeSteam {
   std::function<std::optional<HttpResponse>(const HttpCall&)> m_httpHook;
   std::function<void(SessionCall)> m_sessionHook;
   std::atomic<std::int64_t> m_depotKeyEResult{1};
-  std::atomic<int> m_sessionCalls[2] = {0, 0};
+  std::atomic<int> m_sessionCalls[3] = {};
 };
 
 }  // namespace pxsteamdl::detail::testing

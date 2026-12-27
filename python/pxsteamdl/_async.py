@@ -45,10 +45,11 @@ class AsyncClient:
         *,
         parallel_items: int = 2,
         threads_per_item: int = 4,
+        by_app: bool = False,
         on_progress: Callable[[Progress], object] | None = None,
         on_resolved: Callable[[ItemInfo], object] | None = None,
     ) -> list[Result]:
-        """Downloads each item into root/<item id>/, like Client.download.
+        """Downloads into root/<item id>/ or root/<app id>/<item id>/ with by_app=True.
 
         on_progress and on_resolved are called on the event loop thread; on_resolved fires once per item as soon
         as its title is known, before that item's bytes are downloaded. If the task is cancelled, the download is
@@ -70,6 +71,7 @@ class AsyncClient:
                 root,
                 parallel_items=parallel_items,
                 threads_per_item=threads_per_item,
+                by_app=by_app,
                 on_progress=callback,
                 on_resolved=None if on_resolved is None else functools.partial(loop.call_soon_threadsafe, on_resolved),
                 cancel=token,
