@@ -14,6 +14,8 @@ export type ErrorKind =
 /** Download progress of one item. Counts cover only the data that had to be fetched in this run. */
 export interface Progress {
   itemId: number;
+  /** Steam consumer app ID, or 0 if unknown. */
+  appId: number;
   title: string;
   /** Bytes received over the network so far (the chunks as the CDN serves them: encrypted, compressed). */
   downloadedBytes: number;
@@ -28,6 +30,8 @@ export interface Progress {
 /** What Steam says about an item, known before the item's bytes are downloaded. Not a download outcome. */
 export interface ItemInfo {
   itemId: number;
+  /** Steam consumer app ID, or 0 if unknown. */
+  appId: number;
   title: string;
   /** Empty if Steam accepted the item; otherwise why it was rejected, or "cancelled". */
   error: string;
@@ -39,8 +43,10 @@ export interface ItemInfo {
 /** Outcome of downloading one item. */
 export interface Result {
   itemId: number;
+  /** Steam consumer app ID, or 0 if unknown. */
+  appId: number;
   title: string;
-  /** The item's directory, root/<item id>; set for failed items too (it then holds the previous copy). */
+  /** The item directory. Empty if byApp is set and the app ID is unknown. */
   path: string;
   /** Empty on success. Match on errorKind, the wording may change. */
   error: string;
@@ -66,6 +72,8 @@ export interface ClientOptions {
 }
 
 export interface DownloadOptions {
+  /** Group items as root/<app id>/<item id>/ instead of root/<item id>/. Default false. */
+  byApp?: boolean;
   /** Items downloaded side by side, 1 to 1024. Default 2. */
   parallelItems?: number;
   /** Chunk workers per parallel item, shared across all items, 1 to 1024; parallelItems * threadsPerItem is at most 256. Default 4. */
@@ -93,7 +101,7 @@ export class Client {
   /** Logs in to Steam anonymously without blocking the event loop; rejects with PxSteamDLError on failure. */
   static create(options?: ClientOptions): Promise<Client>;
   /**
-   * Downloads each item into root/<item id>/, updating existing copies incrementally. Resolves with one result
+   * Downloads items from any mix of apps, updating existing copies incrementally. Resolves with one result
    * per entry of ids, in order; per-item failures are in result.error and result.errorKind, not exceptions.
    */
   download(ids: readonly ItemId[], root: string, options?: DownloadOptions): Promise<Result[]>;

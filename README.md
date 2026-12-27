@@ -1,14 +1,12 @@
 # PxSteamDL
 
-A fast, standalone C++20 library and CLI for downloading RimWorld Steam Workshop items anonymously—a lightweight replacement for:
+PxSteamDL is a standalone C++20 library and CLI for anonymous Steam Workshop downloads, with bindings for **Python** (sync and `asyncio`) and **Node.js** (with TypeScript types).
 
-```sh
-steamcmd +login anonymous +workshop_download_item 294100 <id>
-```
+Pass Workshop item IDs from one or more games in a single call. PxSteamDL looks up each item's consumer AppID and downloads its SteamPipe content or the file at its direct download URL. It needs no Steam installation, account credentials or Web API key.
 
-Built for [PyXiion/PxModRim](https://github.com/PyXiion/PxModRim), with bindings for **Python** (sync + `asyncio`) and **Node.js** (with TypeScript types).
+> Steam decides which items anonymous users can download. A public Workshop page does not guarantee access to the files. A refusal is reported for that item while other games continue downloading. Pass individual item IDs. Collections are not expanded.
 
-> **Disclaimer:** PxSteamDL is not affiliated with or endorsed by Valve. It only downloads public Workshop content that Steam serves to anonymous accounts.
+Originally built for [PyXiion/PxModRim](https://github.com/PyXiion/PxModRim). PxSteamDL is not affiliated with or endorsed by Valve.
 
 ## Features
 
@@ -25,21 +23,36 @@ Built for [PyXiion/PxModRim](https://github.com/PyXiion/PxModRim), with bindings
 Prebuilt standalone binaries for Linux x86_64, macOS arm64, and Windows x64 are available on [GitHub Releases](https://github.com/PyXiion/PxSteamDL/releases).
 
 ```sh
+# By default each item goes into DIR/<ITEM_ID>/
 pxsteamdl -o mods 2009463077 818773962
+
+# Group items by game, as in steamapps/workshop/content/
+pxsteamdl --by-app -o workshop 2169435993 1207269058 2009463077
 ```
 
-Each item is saved to `DIR/<ITEM_ID>/`, matching `steamcmd`'s `steamapps/workshop/content/294100/<ITEM_ID>` layout.
+The second command downloads three items into separate directories.
+
+| Game | Directory |
+|---|---|
+| Project Zomboid | `workshop/108600/2169435993/` |
+| Don't Starve Together | `workshop/322330/1207269058/` |
+| RimWorld | `workshop/294100/2009463077/` |
+
+Use a separate root for each layout. Switching layouts does not move existing files. In the bindings, set `by_app=True` (Python), `byApp: true` (Node.js) or `options.by_app = true` (C++).
+
+`ItemInfo`, `Progress` and `Result` expose the consumer AppID as `app_id` (`appId` in Node.js). Zero means unknown. With grouping enabled, an item without an AppID fails before writing files. Its result path is empty (`Path()` in Python).
 
 ### Options
 
 ```text
-pxsteamdl [-o DIR] [-j PARALLEL_ITEMS] [-t THREADS_PER_ITEM] [--] ITEM_ID...
+pxsteamdl [-o DIR] [--by-app] [-j PARALLEL_ITEMS] [-t THREADS_PER_ITEM] [--] ITEM_ID...
 pxsteamdl --version | -h | --help
 ```
 
 | Option | Description |
 |---|---|
 | `-o DIR` | Output directory (default: `.`) |
+| `--by-app` | Save items to `DIR/<APP_ID>/<ITEM_ID>/` |
 | `-j PARALLEL_ITEMS` | Number of items to download concurrently |
 | `-t THREADS_PER_ITEM` | Download threads per item |
 | `--` | End of options |
@@ -72,8 +85,9 @@ def on_resolved(info: pxsteamdl.ItemInfo) -> None:
 def on_progress(p: pxsteamdl.Progress) -> None:
     print(f"{p.item_id} {p.title}: {p.unpacked_bytes}/{p.unpacked_total}")
 
-for r in client.download([2009463077, 818773962], "mods", on_resolved=on_resolved, on_progress=on_progress):
-    print(r.item_id, r.title, r.path if r.ok else f"{r.error_kind.name}: {r.error}")
+for r in client.download([2169435993, 2009463077], "workshop", by_app=True,
+                         on_resolved=on_resolved, on_progress=on_progress):
+    print(r.app_id, r.item_id, r.title, r.path if r.ok else f"{r.error_kind.name}: {r.error}")
 ```
 
 - **Thread-safe & GIL-free:** `download()` releases the GIL, and one `Client` can be shared across threads.
@@ -119,13 +133,14 @@ const { Client } = require('pxsteamdl');
 
 const client = await Client.create(); // anonymous logon; rejects with PxSteamDLError on failure
 
-const results = await client.download([2009463077, 818773962], 'mods', {
+const results = await client.download([2169435993, 2009463077], 'workshop', {
+  byApp: true,
   onResolved: (info) => console.log(info.ok ? `queued ${info.itemId}: ${info.title}` : `${info.itemId}: ${info.error}`),
   onProgress: (p) => console.log(`${p.itemId} ${p.title}: ${p.unpackedBytes}/${p.unpackedTotal}`),
 });
 
 for (const r of results) {
-  console.log(r.itemId, r.title, r.ok ? r.path : `${r.errorKind}: ${r.error}`);
+  console.log(r.appId, r.itemId, r.title, r.ok ? r.path : `${r.errorKind}: ${r.error}`);
 }
 ```
 
@@ -141,15 +156,18 @@ for (const r of results) {
 ### Quick example
 
 ```cpp
+#include <cstdio>
 #include <pxsteamdl/pxsteamdl.hpp>
 
 pxsteamdl::Client client;  // anonymous logon; throws pxsteamdl::Error on failure
 
 pxsteamdl::Options options;
+options.by_app = true;
 options.on_resolved = [](const pxsteamdl::ItemInfo& i) { /* called on calling thread */ };
 options.on_progress = [](const pxsteamdl::Progress& p) { /* called from worker threads */ };
 
-for (const auto& r : client.download({2009463077, 818773962}, "mods", options)) {
+const std::uint64_t ids[] = {2169435993, 2009463077};
+for (const auto& r : client.download(ids, "workshop", options)) {
   if (!r.ok()) {
     std::fprintf(stderr, "%llu: %s\n", static_cast<unsigned long long>(r.item_id), r.error.c_str());
   }
@@ -203,7 +221,7 @@ cmake --install build --prefix /some/prefix
 ```
 
 ```cmake
-find_package(PxSteamDL 1.0 CONFIG REQUIRED)  # pass -DCMAKE_PREFIX_PATH=/some/prefix
+find_package(PxSteamDL CONFIG REQUIRED)  # pass -DCMAKE_PREFIX_PATH=/some/prefix
 target_link_libraries(app PRIVATE PxSteamDL::pxsteamdl)
 ```
 

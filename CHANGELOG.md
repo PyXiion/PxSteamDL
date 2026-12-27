@@ -6,6 +6,19 @@ as described in [CONTRIBUTING.md](CONTRIBUTING.md#versioning).
 
 ## [Unreleased]
 
+### Added
+
+- Mixed-game downloads expose the consumer AppID in item details, progress and results across C++, Python and Node.js.
+- Use `--by-app` in the CLI, `by_app` in C++ and Python or `byApp` in Node.js to group downloads under
+  `DIR/<APP_ID>/<ITEM_ID>/`. The default remains `DIR/<ITEM_ID>/`.
+- SteamPipe downloads look up the game's Workshop depot in public Steam product info and share the depot and
+  CDN settings across items from the same game in a batch.
+
+### Fixed
+
+- Use direct Workshop download URLs even when the item also has a nonzero content handle.
+- Reject consumer AppIDs outside the 32-bit range instead of truncating them.
+
 ## [0.5.1] - 2026-11-27
 
 ### Fixed

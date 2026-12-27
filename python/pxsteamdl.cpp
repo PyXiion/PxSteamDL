@@ -39,7 +39,8 @@ std::function<void(const Arg&)> WrapCallback(std::optional<Callback>& callback) 
 std::vector<pxsteamdl::Result> Download(pxsteamdl::Client& client, const std::vector<std::uint64_t>& ids,
                                         const std::filesystem::path& root, int parallel_items, int threads_per_item,
                                         std::optional<ProgressCallback> on_progress,
-                                        std::optional<ResolvedCallback> on_resolved, const std::stop_source* cancel) {
+                                        std::optional<ResolvedCallback> on_resolved, const std::stop_source* cancel,
+                                        bool by_app) {
   if (parallel_items < 1) throw nb::value_error("parallel_items must be >= 1");
   if (threads_per_item < 1) throw nb::value_error("threads_per_item must be >= 1");
   if (parallel_items > static_cast<int>(pxsteamdl::kMaxWorkers) ||
@@ -48,6 +49,7 @@ std::vector<pxsteamdl::Result> Download(pxsteamdl::Client& client, const std::ve
   }
 
   pxsteamdl::Options options;
+  options.by_app = by_app;
   options.parallel_items = static_cast<unsigned>(parallel_items);
   options.threads_per_item = static_cast<unsigned>(threads_per_item);
   if (cancel) options.stop = cancel->get_token();
@@ -76,7 +78,7 @@ void TranslateError(const std::exception_ptr& pointer, void* /*payload*/) {
 }  // namespace
 
 NB_MODULE(_pxsteamdl, m) {
-  m.doc() = "Anonymous Steam Workshop downloader (RimWorld).";
+  m.doc() = "Anonymous Steam Workshop downloader.";
   m.attr("__version__") = PXSTEAMDL_VERSION_STRING;
 
   nb::enum_<pxsteamdl::ErrorKind>(m, "ErrorKind", "Why an item or an operation failed; see Result.error_kind.")
@@ -101,13 +103,15 @@ NB_MODULE(_pxsteamdl, m) {
       .def(
           "__init__",
           [](pxsteamdl::Progress* self, std::uint64_t item_id, std::string title, std::uint64_t downloaded_bytes,
-             std::uint64_t downloaded_total, std::uint64_t unpacked_bytes, std::uint64_t unpacked_total) {
-            new (self) pxsteamdl::Progress{item_id,        downloaded_bytes, downloaded_total,
-                                           unpacked_bytes, unpacked_total,   std::move(title)};
+             std::uint64_t downloaded_total, std::uint64_t unpacked_bytes, std::uint64_t unpacked_total,
+             std::uint32_t app_id) {
+            new (self) pxsteamdl::Progress{
+                item_id, downloaded_bytes, downloaded_total, unpacked_bytes, unpacked_total, std::move(title), app_id};
           },
           nb::kw_only(), "item_id"_a = 0, "title"_a = "", "downloaded_bytes"_a = 0, "downloaded_total"_a = 0,
-          "unpacked_bytes"_a = 0, "unpacked_total"_a = 0)
+          "unpacked_bytes"_a = 0, "unpacked_total"_a = 0, "app_id"_a = 0)
       .def_ro("item_id", &pxsteamdl::Progress::item_id)
+      .def_ro("app_id", &pxsteamdl::Progress::app_id, "Steam consumer app ID, or 0 if unknown.")
       .def_ro("title", &pxsteamdl::Progress::title)
       .def_ro("downloaded_bytes", &pxsteamdl::Progress::downloaded_bytes,
               "Bytes received over the network so far (the chunks as the CDN serves them: encrypted, compressed).")
@@ -117,9 +121,11 @@ NB_MODULE(_pxsteamdl, m) {
       .def_ro("unpacked_total", &pxsteamdl::Progress::unpacked_total, "How many bytes will be written in all.")
       .def("__repr__", [](const pxsteamdl::Progress& p) {
         return nb::str(
-                   "Progress(item_id={}, title={!r}, downloaded_bytes={}, downloaded_total={}, unpacked_bytes={}, "
+                   "Progress(item_id={}, app_id={}, title={!r}, downloaded_bytes={}, downloaded_total={}, "
+                   "unpacked_bytes={}, "
                    "unpacked_total={})")
-            .format(p.item_id, p.title, p.downloaded_bytes, p.downloaded_total, p.unpacked_bytes, p.unpacked_total);
+            .format(p.item_id, p.app_id, p.title, p.downloaded_bytes, p.downloaded_total, p.unpacked_bytes,
+                    p.unpacked_total);
       });
 
   nb::class_<pxsteamdl::ItemInfo>(m, "ItemInfo",
@@ -127,11 +133,13 @@ NB_MODULE(_pxsteamdl, m) {
       .def(
           "__init__",
           [](pxsteamdl::ItemInfo* self, std::uint64_t item_id, std::string title, std::string error,
-             pxsteamdl::ErrorKind error_kind) {
-            new (self) pxsteamdl::ItemInfo{item_id, std::move(title), std::move(error), error_kind};
+             pxsteamdl::ErrorKind error_kind, std::uint32_t app_id) {
+            new (self) pxsteamdl::ItemInfo{item_id, std::move(title), std::move(error), error_kind, app_id};
           },
-          nb::kw_only(), "item_id"_a = 0, "title"_a = "", "error"_a = "", "error_kind"_a = pxsteamdl::ErrorKind::kNone)
+          nb::kw_only(), "item_id"_a = 0, "title"_a = "", "error"_a = "", "error_kind"_a = pxsteamdl::ErrorKind::kNone,
+          "app_id"_a = 0)
       .def_ro("item_id", &pxsteamdl::ItemInfo::item_id)
+      .def_ro("app_id", &pxsteamdl::ItemInfo::app_id, "Steam consumer app ID, or 0 if unknown.")
       .def_ro("title", &pxsteamdl::ItemInfo::title)
       .def_ro("error", &pxsteamdl::ItemInfo::error,
               "Empty if Steam accepted the item; otherwise why it was rejected (not returned, non-success result\n"
@@ -144,8 +152,8 @@ NB_MODULE(_pxsteamdl, m) {
           "cancelled", [](const pxsteamdl::ItemInfo& i) { return i.cancelled(); },
           "True if the download was stopped before the item was looked up.")
       .def("__repr__", [](const pxsteamdl::ItemInfo& i) {
-        return nb::str("ItemInfo(item_id={}, title={!r}, error={!r}, error_kind={})")
-            .format(i.item_id, i.title, i.error, nb::cast(i.error_kind));
+        return nb::str("ItemInfo(item_id={}, app_id={}, title={!r}, error={!r}, error_kind={})")
+            .format(i.item_id, i.app_id, i.title, i.error, nb::cast(i.error_kind));
       });
 
   nb::class_<pxsteamdl::Result>(m, "Result", "Outcome of downloading one item.")
@@ -153,16 +161,18 @@ NB_MODULE(_pxsteamdl, m) {
           "__init__",
           [](pxsteamdl::Result* self, std::uint64_t item_id, std::string title, std::filesystem::path path,
              std::string error, pxsteamdl::ErrorKind error_kind, std::uint64_t downloaded_bytes,
-             std::uint64_t unpacked_bytes) {
+             std::uint64_t unpacked_bytes, std::uint32_t app_id) {
             new (self) pxsteamdl::Result{item_id,    std::move(title), std::move(path), std::move(error),
-                                         error_kind, downloaded_bytes, unpacked_bytes};
+                                         error_kind, downloaded_bytes, unpacked_bytes,  app_id};
           },
           nb::kw_only(), "item_id"_a = 0, "title"_a = "", "path"_a = std::filesystem::path(), "error"_a = "",
-          "error_kind"_a = pxsteamdl::ErrorKind::kNone, "downloaded_bytes"_a = 0, "unpacked_bytes"_a = 0)
+          "error_kind"_a = pxsteamdl::ErrorKind::kNone, "downloaded_bytes"_a = 0, "unpacked_bytes"_a = 0,
+          "app_id"_a = 0)
       .def_ro("item_id", &pxsteamdl::Result::item_id)
+      .def_ro("app_id", &pxsteamdl::Result::app_id, "Steam consumer app ID, or 0 if unknown.")
       .def_ro("title", &pxsteamdl::Result::title)
       .def_ro("path", &pxsteamdl::Result::path,
-              "The item's directory, root/<item id>; set for failed items too (it then holds the previous copy).")
+              "The item directory. If by_app is set and the app ID is unknown, this is Path().")
       .def_ro("error", &pxsteamdl::Result::error,
               "Empty on success. The wording may change; match on error_kind. \"cancelled\" for a stopped item.")
       .def_ro("error_kind", &pxsteamdl::Result::error_kind, "ErrorKind.NONE on success.")
@@ -177,10 +187,11 @@ NB_MODULE(_pxsteamdl, m) {
           "True if the item was stopped by a cancel request.")
       .def("__repr__", [](nb::handle self) {
         return nb::str(
-                   "Result(item_id={!r}, title={!r}, path={!r}, error={!r}, error_kind={!r}, "
+                   "Result(item_id={!r}, app_id={!r}, title={!r}, path={!r}, error={!r}, error_kind={!r}, "
                    "downloaded_bytes={!r}, unpacked_bytes={!r})")
-            .format(self.attr("item_id"), self.attr("title"), self.attr("path"), self.attr("error"),
-                    self.attr("error_kind"), self.attr("downloaded_bytes"), self.attr("unpacked_bytes"));
+            .format(self.attr("item_id"), self.attr("app_id"), self.attr("title"), self.attr("path"),
+                    self.attr("error"), self.attr("error_kind"), self.attr("downloaded_bytes"),
+                    self.attr("unpacked_bytes"));
       });
 
   nb::class_<std::stop_source>(m, "CancelToken", "Cancels the Client.download calls it is passed to.")
@@ -209,7 +220,8 @@ NB_MODULE(_pxsteamdl, m) {
           "stall_timeout: seconds a transfer may stay below 1 byte/s before it is given up and retried (at least 1).")
       .def("download", &Download, "ids"_a, "root"_a, nb::kw_only(), "parallel_items"_a = 2, "threads_per_item"_a = 4,
            "on_progress"_a = nb::none(), "on_resolved"_a = nb::none(), "cancel"_a.none() = nb::none(),
-           "Downloads each item into root/<item id>/, updating existing copies incrementally.\n\n"
+           "by_app"_a = false,
+           "Downloads into root/<item id>/ or root/<app id>/<item id>/ with by_app=True.\n\n"
            "Returns one Result per entry of ids, in order. A repeated ID is downloaded once, on_resolved is called\n"
            "once for it, and every occurrence gets the same Result.\n"
            "Per-item failures are reported in Result.error and Result.error_kind. on_resolved(info) is called once\n"

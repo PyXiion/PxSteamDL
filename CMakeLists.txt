@@ -227,6 +227,7 @@ endfunction()
 # Everything but the three files that talk to the outside world (HTTP, the CM session, pauses). The unit tests build
 # these sources against fakes of those three instead (tests/fakes), so the whole download pipeline runs offline.
 set(PXSTEAMDL_CORE_SOURCES
+    src/app_info.cpp
     src/cdn.cpp
     src/chunk.cpp
     src/client.cpp
